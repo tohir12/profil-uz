@@ -1,0 +1,47 @@
+name: Build Profiluz
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+      KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -o *.zip
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - run: flutter create . --platforms=android --org uz --project-name profiluz
+      - run: |
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' $M
+          sed -i 's|android:label="profiluz"|android:label="Profiluz"|' $M
+      - run: flutter pub get && dart run flutter_launcher_icons
+      - name: Imzo kaliti
+        if: env.KS_B64 != ''
+        run: |
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          cat >> android/app/build.gradle.kts <<'GRADLE'
+          android {
+              signingConfigs {
+                  create("upload") {
+                      storeFile = file(System.getenv("RUNNER_TEMP") + "/upload.jks")
+                      storePassword = System.getenv("KS_PASS")
+                      keyAlias = "upload"
+                      keyPassword = System.getenv("KS_PASS")
+                  }
+              }
+              buildTypes { getByName("release") { signingConfig = signingConfigs.getByName("upload") } }
+          }
+          GRADLE
+      - run: flutter build apk --release --build-number=${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        with: { name: profiluz-apk, path: build/app/outputs/flutter-apk/app-release.apk }
+      - if: env.KS_B64 != ''
+        run: flutter build appbundle --release --build-number=${{ github.run_number }}
+      - if: env.KS_B64 != ''
+        uses: actions/upload-artifact@v4
+        with: { name: profiluz-aab, path: build/app/outputs/bundle/release/app-release.aab }
+ 
